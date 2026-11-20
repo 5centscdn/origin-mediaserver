@@ -30,6 +30,13 @@ cd panel && npx tsc --noEmit                        # panel type-check (no lint 
 - Go version comes from `go.mod` (`go 1.26.0`; README still says 1.25+).
 - First login: bootstrap admin from `config.toml` (`admin@localhost` /
   `admin` by default).
+- Production test node: `edge-l1-in-bom-ovh01` (148.113.1.170), systemd
+  unit `origin-mediaserver`, binary `/opt/origin-mediaserver/`, config
+  `/etc/origin-mediaserver/config.toml`, data `/var/lib/origin-mediaserver`.
+  Deploy: build with `make build-static`, copy as `.new` and compare
+  sha256, stop the unit, keep the old binary (and `origin.db` before a
+  schema change) as `.bak-<tag>`, swap, start. A restart drops every
+  publisher, and encoders don't always reconnect on their own.
 
 - Never require CGO. The muxers are pure Go, SQLite is `modernc.org/sqlite`
   and SRT is `datarhei/gosrt`.
@@ -385,14 +392,34 @@ its sub-router falls through to the panel's own `/dvr` page.
   rotation, no encrypted (DocumentKey) CPIX, H.264 + AAC only, no SCTE-35
   HLS markers on protected streams (they need the TS container). Changing
   an application's DRM settings applies to live streams on their next
-  reconnect or a stream reload, like other app settings. Verified
-  2026-11-17 against DRMtoday staging (CPIX config with stream type
-  mapping "1 key without filter – VIDEO_AUDIO"; the generator API returns
-  412 when the mapping is None): Widevine DASH and HLS play in Chrome via
-  Shaka Player (HLS needs the Widevine key tag first: Shaka uses only the
-  first one, hence `drm.systemLess`) (`tools/drm-test-player.html`, Test dummy authorization,
-  x-dt-custom-data userId=purchase, sessionId=default, merchant=5centscdn).
-  PlayReady and FairPlay playback not yet tested.
+  reconnect or a stream reload, like other app settings.
+  - Status (DRMtoday staging, 2026-11-19): Widevine plays in Chrome over
+    DASH and HLS (Shaka Player). PlayReady (Edge on Windows) not tested.
+    FairPlay (Safari) needs Apple FPS credentials uploaded in DRMtoday's
+    DRM settings and FairPlay support in the test page; neither is done.
+  - DRMtoday setup: the CPIX ingest config needs a stream type mapping
+    ("1 key without filter – VIDEO_AUDIO"); with None the API returns 412
+    "Could not find the CPIX StreamType config".
+  - Key tag order matters: Shaka Player builds its HLS DRM config from the
+    first key tag only, so systems are always emitted Widevine, PlayReady,
+    FairPlay (`drm.systemLess`). With FairPlay first (system ID order),
+    Chrome failed with 6001. Safari's native HLS finds FairPlay anywhere.
+  - License authorization is between the player, the customer's backend
+    and DRMtoday; the server takes no part. Staging uses "Test dummy"
+    (`x-dt-custom-data`: base64 JSON userId=purchase, sessionId=default,
+    merchant=5centscdn). Production needs DRMtoday token authorization: a
+    backend signs a JWT (`optData`, `crt` with the asset ID) and the player
+    sends it as `x-dt-auth-token`. Not built yet.
+  - Test page: `tools/drm-test-player.html` (Shaka 4.12.6, DASH/HLS),
+    hosted at https://edge-l1-in-bom-ovh01.cdnized.com/drmtest/ (copied to
+    `/home/sirhan/condash/cdnservice/filemanager/drmtest/index.html`). EME
+    needs HTTPS and an HTTPS page can't fetch the origin's plain :8080, so
+    nginx proxies `/origin/` to `http://127.0.0.1:8080/` on that host.
+  - Debugging players: `google-chrome` on the dev machine has Widevine in
+    headless mode. Load Shaka's `shaka-player.compiled.debug.js` in a page
+    that copies console output into the DOM, run `google-chrome
+    --headless=new --virtual-time-budget=30000 --dump-dom <page>`, and
+    serve edited playlists from localhost to bisect manifest issues.
 - Failover backups are `rtmp` or `mp4` only. The panel lists rtsp/srt/hls
   as "not supported yet" (rules with them never fail over). `mp4` backups
   don't support fragmented MP4 or HEVC.
