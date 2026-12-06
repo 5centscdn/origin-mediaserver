@@ -47,6 +47,8 @@ import {
   StatusBadge,
   Toggle,
   useToast,
+  Pagination,
+  usePagination,
 } from '@/components/ui'
 import { listenPort, copyToClipboard } from '@/lib/utils'
 import {
@@ -150,6 +152,8 @@ function ApplicationsContent() {
     stream: StreamConfig
   } | null>(null)
 
+  const pager = usePagination(apps, 'applications')
+
   const toggleExpand = (appId: string) => {
     setExpandedAppId((prev) => (prev === appId ? null : appId))
   }
@@ -205,7 +209,7 @@ function ApplicationsContent() {
               </tr>
             </THead>
             <TBody>
-              {apps.map((app) => (
+              {pager.pageItems.map((app) => (
                 <AppRows
                   key={app.id}
                   app={app}
@@ -230,6 +234,14 @@ function ApplicationsContent() {
               ))}
             </TBody>
           </Table>
+          <Pagination
+            total={pager.total}
+            page={pager.page}
+            pageCount={pager.pageCount}
+            pageSize={pager.pageSize}
+            onPage={pager.setPage}
+            onPageSize={pager.setPageSize}
+          />
         </TableCard>
       )}
 
