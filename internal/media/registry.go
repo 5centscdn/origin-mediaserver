@@ -17,12 +17,26 @@ type StreamKey struct {
 
 func (k StreamKey) String() string { return k.App + "/" + k.Name }
 
+// Source types of streams the server registers itself, in place of a
+// publisher that went away. A real publish (RTMP or SRT) to the same key
+// always replaces one: see Stream.IsStandIn.
+const (
+	SourceFailoverBackup = "failover_backup" // internal/failover backup pull or MP4
+	SourceABRFallback    = "abr_fallback"    // internal/abrfallback: an ABR group's source stream
+)
+
+// IsStandIn reports whether s is a server-side stand-in (failover backup,
+// ABR source fallback) that a reconnecting publisher evicts.
+func (s *Stream) IsStandIn() bool {
+	return s.SourceType == SourceFailoverBackup || s.SourceType == SourceABRFallback
+}
+
 // Stream holds the runtime state of one active stream.
 type Stream struct {
 	Key        StreamKey
 	Bus        *Bus
 	CodecInfo  *CodecInfo
-	SourceType string // rtmp | srt | rtsp | mpegts | icecast | failover_backup
+	SourceType string // rtmp | srt | rtsp | mpegts | icecast | failover_backup | abr_fallback
 	SourceAddr string
 	StartedAt  time.Time
 

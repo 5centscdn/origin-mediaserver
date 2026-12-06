@@ -390,7 +390,7 @@ func (m *streamMonitor) executeFailover(ctx context.Context, trigger string) boo
 	backupCtx, cancel := context.WithCancel(ctx)
 	backupStream := &media.Stream{
 		Key:        primaryKey,
-		SourceType: "failover_backup",
+		SourceType: media.SourceFailoverBackup,
 		SourceAddr: m.rule.BackupURL,
 		StopFunc:   cancel,
 	}

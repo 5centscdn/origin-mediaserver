@@ -132,7 +132,11 @@ func (s *Server) handleConnRequest(ctx context.Context, req gosrt.ConnRequest) {
 	}
 
 	key := media.StreamKey{App: app, Name: streamName}
-	if existing := s.registry.Get(key); existing != nil {
+	// A server-side stand-in (failover backup, ABR source fallback) gives
+	// way to a real publisher, as in RTMP's handlePublish; it's evicted
+	// only once the connection is accepted, below.
+	existing := s.registry.Get(key)
+	if existing != nil && !existing.IsStandIn() {
 		slog.Warn("srt: rejecting connection, stream already publishing", "stream", key)
 		req.Reject(gosrt.REJX_CONFLICT)
 		return
@@ -150,6 +154,11 @@ func (s *Server) handleConnRequest(ctx context.Context, req gosrt.ConnRequest) {
 		return
 	}
 	defer conn.Close()
+
+	if existing != nil {
+		slog.Info("srt: publisher reconnected, evicting stand-in", "stream", key, "stand_in", existing.SourceType)
+		s.registry.Unregister(existing) // identity-checked: a no-op if it already went
+	}
 
 	stream := &media.Stream{
 		Key:        key,

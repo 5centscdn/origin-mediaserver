@@ -104,6 +104,7 @@ var migrations = []migration{
 	{15, schemav15},
 	{16, schemav16},
 	{17, schemav17},
+	{18, schemav18},
 }
 
 // ─── Schema v1: core tables ───────────────────────────────────────────────────
@@ -515,4 +516,11 @@ ALTER TABLE stream_configs ADD COLUMN drm_enabled  INTEGER NOT NULL DEFAULT -1;
 ALTER TABLE stream_configs ADD COLUMN drm_asset_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE dvr_sessions ADD COLUMN drm_asset_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE dvr_sessions ADD COLUMN drm_kid      TEXT NOT NULL DEFAULT '';
+`
+
+// schemav18: an ABR group's fallback source (internal/abrfallback): a
+// stream in the group's app (the transcoder's input) that stands in for
+// any rendition whose publisher goes away; "" = off.
+const schemav18 = `
+ALTER TABLE abr_groups ADD COLUMN fallback_stream TEXT NOT NULL DEFAULT '';
 `

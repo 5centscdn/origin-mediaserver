@@ -277,7 +277,7 @@ func streamKeys(streams []*media.Stream) []string {
 
 func (s *Server) handleListABRGroups(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(),
-		`SELECT id, name, app_name, stream_name, auto_detect, created_at FROM abr_groups ORDER BY name`)
+		`SELECT id, name, app_name, stream_name, auto_detect, created_at, fallback_stream FROM abr_groups ORDER BY name`)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -286,14 +286,15 @@ func (s *Server) handleListABRGroups(w http.ResponseWriter, r *http.Request) {
 
 	var groups []map[string]interface{}
 	for rows.Next() {
-		var id, name, appName, streamName, createdAt string
+		var id, name, appName, streamName, createdAt, fallback string
 		var autoDetect bool
-		if err := rows.Scan(&id, &name, &appName, &streamName, &autoDetect, &createdAt); err != nil {
+		if err := rows.Scan(&id, &name, &appName, &streamName, &autoDetect, &createdAt, &fallback); err != nil {
 			continue
 		}
 		groups = append(groups, map[string]interface{}{
 			"id": id, "name": name, "app_name": appName,
 			"stream_name": streamName, "auto_detect": autoDetect, "created_at": createdAt,
+			"fallback_stream": fallback,
 		})
 	}
 
@@ -310,6 +311,9 @@ func (s *Server) handleCreateABRGroup(w http.ResponseWriter, r *http.Request) {
 		AppName    string `json:"app_name"`
 		StreamName string `json:"stream_name"`
 		AutoDetect bool   `json:"auto_detect"`
+		// FallbackStream: the group's source stream, served in place of any
+		// rendition that goes offline (internal/abrfallback); "" = off.
+		FallbackStream string `json:"fallback_stream"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, http.StatusBadRequest, "invalid JSON")
@@ -319,6 +323,10 @@ func (s *Server) handleCreateABRGroup(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "name and app_name are required")
 		return
 	}
+	if err := s.checkFallbackStream(r.Context(), req.AppName, &req.FallbackStream); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	id := uuid.New().String()
 	autoDetectInt := 0
@@ -326,8 +334,8 @@ func (s *Server) handleCreateABRGroup(w http.ResponseWriter, r *http.Request) {
 		autoDetectInt = 1
 	}
 	_, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO abr_groups (id, name, app_name, stream_name, auto_detect) VALUES (?, ?, ?, ?, ?)`,
-		id, req.Name, req.AppName, req.StreamName, autoDetectInt,
+		`INSERT INTO abr_groups (id, name, app_name, stream_name, auto_detect, fallback_stream) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, req.Name, req.AppName, req.StreamName, autoDetectInt, req.FallbackStream,
 	)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
@@ -342,6 +350,7 @@ func (s *Server) handleCreateABRGroup(w http.ResponseWriter, r *http.Request) {
 	data, _ := json.Marshal(map[string]interface{}{
 		"id": id, "name": req.Name, "app_name": req.AppName,
 		"stream_name": req.StreamName, "auto_detect": req.AutoDetect, "created_at": createdAt,
+		"fallback_stream": req.FallbackStream,
 	})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -350,11 +359,11 @@ func (s *Server) handleCreateABRGroup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetABRGroup(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var name, appName, streamName, createdAt string
+	var name, appName, streamName, createdAt, fallback string
 	var autoDetect bool
 	err := s.db.QueryRowContext(r.Context(),
-		`SELECT id, name, app_name, stream_name, auto_detect, created_at FROM abr_groups WHERE id = ?`, id,
-	).Scan(&id, &name, &appName, &streamName, &autoDetect, &createdAt)
+		`SELECT id, name, app_name, stream_name, auto_detect, created_at, fallback_stream FROM abr_groups WHERE id = ?`, id,
+	).Scan(&id, &name, &appName, &streamName, &autoDetect, &createdAt, &fallback)
 	if err != nil {
 		jsonError(w, http.StatusNotFound, "abr group not found")
 		return
@@ -362,6 +371,7 @@ func (s *Server) handleGetABRGroup(w http.ResponseWriter, r *http.Request) {
 	data, _ := json.Marshal(map[string]interface{}{
 		"id": id, "name": name, "app_name": appName,
 		"stream_name": streamName, "auto_detect": autoDetect, "created_at": createdAt,
+		"fallback_stream": fallback,
 	})
 	jsonOK(w, data)
 }
@@ -373,9 +383,25 @@ func (s *Server) handleUpdateABRGroup(w http.ResponseWriter, r *http.Request) {
 		AppName    string `json:"app_name"`
 		StreamName string `json:"stream_name"`
 		AutoDetect bool   `json:"auto_detect"`
+		// FallbackStream left out keeps the current one, so a client that
+		// predates it doesn't turn the fallback off.
+		FallbackStream *string `json:"fallback_stream"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if req.FallbackStream == nil {
+		var cur string
+		if err := s.db.QueryRowContext(r.Context(),
+			`SELECT fallback_stream FROM abr_groups WHERE id = ?`, id).Scan(&cur); err != nil {
+			jsonError(w, http.StatusNotFound, "abr group not found")
+			return
+		}
+		req.FallbackStream = &cur
+	}
+	if err := s.checkFallbackStream(r.Context(), req.AppName, req.FallbackStream); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	autoDetectInt := 0
@@ -383,8 +409,8 @@ func (s *Server) handleUpdateABRGroup(w http.ResponseWriter, r *http.Request) {
 		autoDetectInt = 1
 	}
 	res, err := s.db.ExecContext(r.Context(),
-		`UPDATE abr_groups SET name=?, app_name=?, stream_name=?, auto_detect=?, updated_at=datetime('now') WHERE id=?`,
-		req.Name, req.AppName, req.StreamName, autoDetectInt, id,
+		`UPDATE abr_groups SET name=?, app_name=?, stream_name=?, auto_detect=?, fallback_stream=?, updated_at=datetime('now') WHERE id=?`,
+		req.Name, req.AppName, req.StreamName, autoDetectInt, *req.FallbackStream, id,
 	)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
@@ -651,6 +677,20 @@ func (s *Server) handleReplaceABRTracks(w http.ResponseWriter, r *http.Request) 
 // the same rules RTMP/SRT/WHIP ingest apply: a panel app needs a matching
 // stream config unless allow_any_stream is on; a config.toml app accepts
 // any name.
+// checkFallbackStream trims an ABR group's fallback source and checks it's
+// a bare stream name its app accepts a publish for ("" = off). A pattern
+// can't be one: the source is a single stream.
+func (s *Server) checkFallbackStream(ctx context.Context, app string, f *string) error {
+	*f = strings.TrimSpace(*f)
+	if *f == "" {
+		return nil
+	}
+	if strings.Contains(*f, "/") || db.IsStreamPattern(*f) {
+		return fmt.Errorf("fallback stream %q must be one stream name in the group's application", *f)
+	}
+	return s.checkPublishable(ctx, app, *f)
+}
+
 func (s *Server) checkPublishable(ctx context.Context, app, stream string) error {
 	dbApp, err := s.db.GetApplicationByName(ctx, app)
 	if err != nil {

@@ -546,16 +546,17 @@ func (c *conn) handlePublish(msid uint32, vals []AMF0Value) error {
 	key := media.StreamKey{App: c.appName, Name: streamName}
 
 	// Reject if already publishing with this exact name — unless the
-	// existing registration is a failover backup pull. A real encoder
-	// reconnecting always preempts a backup: this is what lets failover
-	// switch back to primary automatically once it recovers.
+	// existing registration is a server-side stand-in (a failover backup,
+	// or an ABR group's source fallback). A real encoder reconnecting
+	// always preempts one: this is what switches failover back to primary,
+	// and an ABR rendition back from the source to the transcoder.
 	if existing := c.registry.Get(key); existing != nil {
-		if existing.SourceType != "failover_backup" {
+		if !existing.IsStandIn() {
 			_ = c.sendStatusMessage(msid, "error", "NetStream.Publish.BadName",
 				"Stream already publishing")
 			return fmt.Errorf("stream %s already active", key)
 		}
-		c.log.Info("primary reconnected, evicting failover backup", "stream", key)
+		c.log.Info("publisher reconnected, evicting stand-in", "stream", key, "stand_in", existing.SourceType)
 		c.registry.Unregister(existing) // also calls existing.StopFunc, tearing down the backup pull + outputs
 	}
 

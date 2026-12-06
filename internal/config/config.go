@@ -73,6 +73,12 @@ type ServerConfig struct {
 
 type HTTPConfig struct {
 	Listen string `toml:"listen"`
+	// ExtraListen are more plain-HTTP addresses served by the same server,
+	// for a host where 0.0.0.0 can't be used because another daemon owns
+	// the port on one of its IPs (e.g. nginx on :80 of a second address):
+	// Listen = public IP:80, ExtraListen = ["<private IP>:80"]. Listen
+	// stays the primary address that URLs and monitoring are derived from.
+	ExtraListen []string `toml:"extra_listen"`
 	// TLSListen is a second, independent listener for HTTPS — plain HTTP
 	// on Listen keeps running unchanged when TLSEnabled is true (matching
 	// RTMPConfig's existing Listen/TLSListen split), so URLs already

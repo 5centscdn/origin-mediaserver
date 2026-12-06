@@ -188,6 +188,9 @@ export interface ABRGroup {
   stream_name: string
   auto_detect: boolean
   created_at: string
+  // Source stream served in place of any rendition that goes offline
+  // (internal/abrfallback); '' = off.
+  fallback_stream: string
 }
 
 export interface ABRVariant {

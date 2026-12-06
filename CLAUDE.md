@@ -49,6 +49,9 @@ cd panel && npx tsc --noEmit                        # panel type-check (no lint 
 
 Ports: HTTP 8080 (playback, WHIP/WHEP, API, panel, `/metrics`), RTMP 1935,
 RTMPS 1936, SRT 4000/udp, Icecast 8005, MPEG-TS 5000/udp.
+`[http] extra_listen` adds more plain-HTTP addresses to the same server, for
+hosts where 0.0.0.0 is taken on one IP (au-syd: nginx owns :80 on another
+IP, so `listen` = public IP:80 and `extra_listen` = the private IP:80).
 
 Playback is rooted at `/{app}/{stream}/` (no `/hls` or `/dash` prefix):
 `playlist.m3u8` (master, single stream or ABR group), `chunks.m3u8` (media
@@ -152,6 +155,18 @@ its sub-router falls through to the panel's own `/dvr` page.
   - `scte35`: parse, generate, dedup, state machine
   - `scte35ctrl`: API-triggered insertion timed on the stream's PTS clock,
     never wall clock
+- `abrfallback`: an ABR group's fallback source (panel "Fallback source",
+  `abr_groups.fallback_stream`, schema v18). For an encoder → origin →
+  remote transcoder → origin setup: when a rendition's publisher goes
+  away and the source is live, a stand-in Stream (`media.SourceABRFallback`)
+  relaying the source is registered at the rendition's own key after 2 s,
+  so players already on `stream2/chunks.m3u8` continue (TS HLS:
+  same playlist, `#EXT-X-DISCONTINUITY`). RTMP and SRT publish evict any
+  stand-in (`media.Stream.IsStandIn`, also failover backups), switching the
+  rendition back. Renditions = exact tracks plus pattern matches seen live
+  since startup; a group with none live serves the source alone as its
+  master. A silent publisher is replaced only once RTMP's idle timeout or
+  SRT's peer timeout drops it.
 - `failover`: stall watchdog with backup switching and warmup buffer. A
   backup is an RTMP pull, or an MP4 file looped in real time
   (`ingest/mp4file`: pure-Go progressive MP4 reader, H.264 + AAC, local
@@ -203,6 +218,12 @@ its sub-router falls through to the panel's own `/dvr` page.
   and endpoint overrides. `POST /applications/{id}/drm/test` checks them.
   Encryption is `mux/cbcs.go` (below); the per-stream wiring is
   `streamoutputs/drm.go`.
+- `certreload`: the HTTPS/RTMPS cert, re-read from disk (checked at most
+  once a minute, from a handshake) when its files change, so a Let's Encrypt
+  renewal needs no restart. A pair that fails to load keeps the old cert.
+  On the Nimble boxes `[http] tls_cert/tls_key` point at Nimble's own
+  wildcard (`/etc/nimble/ssl/cdnized.com/`), on `tls_listen` :8443 since
+  Nimble owns 443.
 - `metrics`: Prometheus.
 - `sysmon`: dashboard monitoring. One goroutine samples `/proc` and statfs
   every 5 s (CPU, memory, disks, host NIC throughput, established

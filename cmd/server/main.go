@@ -8,17 +8,19 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/5centscdn/origin-mediaserver/internal/abrfallback"
 	"github.com/5centscdn/origin-mediaserver/internal/api"
+	"github.com/5centscdn/origin-mediaserver/internal/certreload"
 	"github.com/5centscdn/origin-mediaserver/internal/config"
 	dbpkg "github.com/5centscdn/origin-mediaserver/internal/db"
 	"github.com/5centscdn/origin-mediaserver/internal/dvr"
@@ -145,6 +147,12 @@ func main() {
 		m.ActiveABRGroups.Set(float64(len(registry.AllABRGroups())))
 		streamoutputs.Start(ctx, cfg, database, dvrEngine, hlsPlaylists, stream, m)
 	}
+
+	// ABR source fallback: an ABR group's source stream stands in for any
+	// rendition whose transcoder went away, with the same output wiring.
+	abrFallback := abrfallback.New(registry, database)
+	abrFallback.OnLive = failoverMgr.OnBackupLive
+	go abrFallback.Run(ctx)
 
 	// Load and start monitoring already-enabled failover rules — otherwise
 	// only rules created/edited after startup (via the API) would ever run.
@@ -344,19 +352,44 @@ func main() {
 	}()
 
 	// ── Start all listeners ──────────────────────────────────────────────────
-	errCh := make(chan error, 5)
+	errCh := make(chan error, 5+len(cfg.HTTP.ExtraListen))
+
+	// HTTPS and RTMPS share one cert, re-read from disk when it's renewed
+	// (certreload), so a Let's Encrypt renewal needs no restart.
+	var certs *certreload.Reloader
+	if httpsServer != nil || cfg.RTMP.TLSEnabled {
+		var err error
+		if certs, err = certreload.New(cfg.HTTP.TLSCert, cfg.HTTP.TLSKey, certreload.DefaultInterval); err != nil {
+			slog.Error("TLS cert", "err", err)
+			os.Exit(1)
+		}
+	}
 
 	// HTTP — always plain HTTP on cfg.HTTP.Listen, TLS status notwithstanding.
 	go func() {
 		slog.Info("HTTP server listening", "addr", cfg.HTTP.Listen)
 		errCh <- httpServer.ListenAndServe()
 	}()
+	// The same server on each extra address; httpServer.Shutdown closes
+	// these listeners too.
+	for _, addr := range cfg.HTTP.ExtraListen {
+		go func() {
+			ln, err := net.Listen("tcp", addr)
+			if err != nil {
+				errCh <- fmt.Errorf("http extra_listen %s: %w", addr, err)
+				return
+			}
+			slog.Info("HTTP server listening", "addr", addr)
+			errCh <- httpServer.Serve(ln)
+		}()
+	}
 
 	// HTTPS — only if enabled, on its own address (cfg.HTTP.TLSListen).
 	if httpsServer != nil {
 		go func() {
 			slog.Info("HTTPS server listening", "addr", cfg.HTTP.TLSListen)
-			errCh <- httpsServer.ListenAndServeTLS(cfg.HTTP.TLSCert, cfg.HTTP.TLSKey)
+			httpsServer.TLSConfig = certs.TLSConfig()
+			errCh <- httpsServer.ListenAndServeTLS("", "")
 		}()
 	}
 
@@ -382,13 +415,7 @@ func main() {
 	// RTMPS (TLS) — only if enabled
 	if cfg.RTMP.TLSEnabled {
 		go func() {
-			cert, err := tls.LoadX509KeyPair(cfg.HTTP.TLSCert, cfg.HTTP.TLSKey)
-			if err != nil {
-				errCh <- fmt.Errorf("load TLS cert: %w", err)
-				return
-			}
-			tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}}
-			errCh <- rtmpServer.ListenAndServeTLS(ctx, tlsCfg)
+			errCh <- rtmpServer.ListenAndServeTLS(ctx, certs.TLSConfig())
 		}()
 	}
 

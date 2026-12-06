@@ -202,7 +202,11 @@ function ABRContent() {
                 <CardHeader
                   icon={<Layers size={16} />}
                   title={`${selected.app_name}/${selected.stream_name}`}
-                  description="Manual ABR group (HLS)"
+                  description={
+                    selected.fallback_stream
+                      ? `Manual ABR group (HLS) · fallback source: ${selected.app_name}/${selected.fallback_stream}`
+                      : 'Manual ABR group (HLS)'
+                  }
                   actions={
                     <>
                       <Button
@@ -431,6 +435,7 @@ function GroupModal({
 }) {
   const [appName, setAppName] = useState('')
   const [groupName, setGroupName] = useState('')
+  const [fallback, setFallback] = useState('')
   const [tracks, setTracks] = useState<ABRTrack[]>([emptyTrack()])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -475,6 +480,7 @@ function GroupModal({
     if (edit) {
       setAppName(edit.app_name)
       setGroupName(edit.stream_name)
+      setFallback(edit.fallback_stream ?? '')
       setTracks([])
       listABRVariants(edit.id)
         .then((vs) => setTracks(vs.length ? vs.map(trackFromVariant) : [emptyTrack()]))
@@ -482,6 +488,7 @@ function GroupModal({
     } else {
       setAppName('')
       setGroupName('')
+      setFallback('')
       setTracks([emptyTrack()])
     }
   })
@@ -498,6 +505,7 @@ function GroupModal({
       app_name: appName,
       stream_name: groupName,
       auto_detect: false,
+      fallback_stream: fallback,
     }
     let createdId: string | null = null
     try {
@@ -745,6 +753,34 @@ function GroupModal({
                 resolution then come from each stream.
               </>
             )}
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t border-border pt-4">
+          <div className="max-w-2xl">
+            <FormField
+              label="Fallback source"
+              hint="The transcoder's input stream. If a rendition goes offline (transcoder down, network issue), this stream is served in its place, so viewers stay on air; the rendition switches back when the transcoder publishes again."
+            >
+              <input
+                list="abr-fallback-streams"
+                value={fallback}
+                onChange={(e) => setFallback(e.target.value.replace(/\//g, '').trim())}
+                className={inputClass + ' font-mono'}
+                disabled={!appName}
+                placeholder="empty = off, e.g. source"
+                aria-label="Fallback source stream"
+              />
+              <datalist id="abr-fallback-streams">
+                {streamOptions('')
+                  .filter((o) => !isPattern(o.name))
+                  .map((o) => (
+                    <option key={o.name} value={o.name}>
+                      {o.live ? 'live' : ''}
+                    </option>
+                  ))}
+              </datalist>
+            </FormField>
           </div>
         </div>
 

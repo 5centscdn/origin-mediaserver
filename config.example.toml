@@ -19,8 +19,15 @@ log_format = "text"
 # ─────────────────────────────────────────────────────────────
 [http]
 listen = "0.0.0.0:8080"
+# More addresses for the same plain-HTTP server, for hosts where 0.0.0.0
+# isn't possible because another daemon holds the port on one of the IPs:
+#   listen       = "203.0.113.10:80"
+#   extra_listen = ["10.0.0.5:80"]
+# extra_listen = []
 
 # TLS for HTTPS (enables RTMPS, WHIP, WHEP over HTTPS)
+# HTTPS runs on tls_listen (default 0.0.0.0:443) next to plain HTTP on listen.
+# The cert/key files are re-read when they change (renewals need no restart).
 tls_enabled  = false
 tls_cert     = "./certs/server.crt"
 tls_key      = "./certs/server.key"

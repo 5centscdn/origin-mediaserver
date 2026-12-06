@@ -723,6 +723,15 @@ func (s *Server) handlePlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 		body, ok := s.renderABRMaster(tracks)
 		if !ok {
+			// No rendition live (the transcoder never came up, or every
+			// stand-in is gone): a group with a fallback source serves the
+			// source alone (internal/abrfallback covers renditions players
+			// are already on).
+			if f := s.db.ABRGroupFallback(r.Context(), app, stream); f != "" {
+				body, ok = s.renderABRMaster([]abrTrack{{app: app, stream: f, label: f}})
+			}
+		}
+		if !ok {
 			http.Error(w, "all variants in this ABR group are offline", http.StatusServiceUnavailable)
 			return
 		}
