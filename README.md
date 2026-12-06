@@ -114,7 +114,8 @@ API and monitoring:
 /metrics                           Prometheus
 ```
 
-`make urls` prints more examples.
+`make urls` prints more examples. The REST API is documented endpoint by
+endpoint in [docs/API.md](docs/API.md).
 
 ## Project layout
 
